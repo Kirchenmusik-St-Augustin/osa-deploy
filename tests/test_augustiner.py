@@ -428,8 +428,21 @@ def test_the_site_block_serves_only_the_live_package(tmp_path: Path) -> None:
     assert "js/admin" in block
     assert "-verwaltung" in block
     # The allowlist answers before file_server can serve anything.
-    assert block.index("respond @outside_package 404") < block.index("file_server")
+    assert block.index("error @outside_package 404") < block.index("file_server")
     assert "redir https://www.church-tests.org" not in rendered
+
+
+def test_refused_paths_answer_like_a_missing_file(tmp_path: Path) -> None:
+    rendered = render_template(
+        tmp_path, CADDYFILE_TEMPLATE, augustiner_domain="www.church-tests.org"
+    )
+    block = _site_block(rendered, "www.church-tests.org")
+    # A bare `respond 404` has no body and no content type: browsers take it
+    # for a download, and the service worker of the site shows it as broken.
+    for matcher in ("outside_package", "admin_only", "hidden", "leftovers"):
+        assert f"\t\terror @{matcher} 404\n" in block
+    refusals = [line.strip() for line in block.splitlines() if "respond @" in line]
+    assert refusals == ["respond @not_read 405"]
 
 
 def test_a_missing_file_answers_404_with_the_site_headers(tmp_path: Path) -> None:

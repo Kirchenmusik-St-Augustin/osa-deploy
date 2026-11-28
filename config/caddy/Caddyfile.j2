@@ -266,22 +266,27 @@ http://127.0.0.1:2020 {
 		# Allowlist: only the paths of the published website. Everything
 		# else in the repository, the .git directory and the browser-side
 		# administration stay unreachable, including anything added to the
-		# repository later.
+		# repository later. `error` instead of `respond` hands these to
+		# handle_errors below, so they answer exactly like a missing file: a
+		# bare 404 without body or content type is taken for a download by
+		# browsers, and the service worker of the site shows it as a broken
+		# response.
 		@outside_package not path / /index.html /favicon.ico /site.webmanifest /sw.js /offline.html /sitemap.xml /robots.txt /en /it /fr /es /pages/* /en/* /it/* /fr/* /es/* /css/* /js/* /assets/* /data/*
-		respond @outside_package 404
+		error @outside_package 404
 		@admin_only path_regexp (?i)^/(?:css/admin|js/admin|pages/[^/]*-verwaltung\.html$)
-		respond @admin_only 404
+		error @admin_only 404
 		@hidden path_regexp (?i)/(?:\.|~\$|thumbs\.db$|desktop\.ini$)
-		respond @hidden 404
+		error @hidden 404
 		@leftovers path_regexp (?i)(?:~|\.(?:bak|tmp|crswap|swp|log|md|py|sh|conf|sha256|tar|gz|zip))$
-		respond @leftovers 404
+		error @leftovers 404
 
 		file_server
 	}
 
-	# A missing file is an error of file_server, and Caddy drops the deferred
-	# header block on that path (the `-Server` deletion defers it). The
-	# answer keeps its real status, so search engines see a plain 404.
+	# A missing file is an error of file_server, a refused path one of the
+	# `error` lines above, and Caddy drops the deferred header block on that
+	# path (the `-Server` deletion defers it). The answer keeps its real
+	# status, so search engines see a plain 404.
 	handle_errors {
 		import augustiner_headers
 		respond "{err.status_code} {err.status_text}"
