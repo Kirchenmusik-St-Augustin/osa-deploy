@@ -85,7 +85,9 @@ runs containers. Containers are described as systemd Quadlets
   `augustiner-pull` container every five minutes; it mirrors the branch `main`
   into `~/data/augustiner/site` (`git fetch` and `reset --hard`, so a
   force-push upstream is followed). Caddy serves that directory read-only and
-  only the files the repository's own live package contains. A commit with a
+  only the files the repository's own live package contains; a missing page
+  answers 404 with the repository's own `404.html`, or a short text where it
+  has none. A commit with a
   symbolic link is refused, and no run starts below 2 GB of free disk space.
 - Optional, with the static website: its visitor statistics
   (`quadlets/augustiner-stats/`). Besides the usual access log, every name of

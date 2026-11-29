@@ -91,7 +91,9 @@ Services übersetzt.
   `~/data/augustiner/site` (`git fetch` und `reset --hard`, damit auch ein
   Force-Push im Original übernommen wird). Caddy liefert dieses Verzeichnis
   nur lesend aus, und nur die Dateien, die das eigene Live-Paket des
-  Repositorys enthält. Ein Commit mit symbolischem Link wird abgewiesen, und
+  Repositorys enthält; eine fehlende Seite antwortet mit 404 und der
+  `404.html` des Repositorys, oder mit einem kurzen Text, wo es keine gibt. Ein
+  Commit mit symbolischem Link wird abgewiesen, und
   unter 2 GB freiem Plattenplatz startet kein Lauf.
 - Optional, zusammen mit der statischen Website: ihre Besucherstatistik
   (`quadlets/augustiner-stats/`). Neben dem üblichen Access-Log schreibt jeder

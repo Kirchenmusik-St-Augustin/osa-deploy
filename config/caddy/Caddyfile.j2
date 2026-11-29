@@ -285,8 +285,43 @@ http://127.0.0.1:2020 {
 
 	# A missing file is an error of file_server, a refused path one of the
 	# `error` lines above, and Caddy drops the deferred header block on that
-	# path (the `-Server` deletion defers it). The answer keeps its real
-	# status, so search engines see a plain 404.
+	# path (the `-Server` deletion defers it), so both error routes set it
+	# again. The answer keeps its real status, so search engines see a plain
+	# 404, never a soft one.
+	#
+	# A 404 for a page shows the designed page of the website where its
+	# repository has one. Requests that do not ask for a page (the data the
+	# scripts of every page load, images) keep the short text. The conditional
+	# and range headers of the request go first: for an error page,
+	# file_server would answer them with the bare status and no body. Never
+	# stored, so a page published later at that address shows up at once.
+	handle_errors 404 {
+		import augustiner_headers
+		header Cache-Control "no-store"
+		@designed {
+			file /404.html
+			header Accept *text/html*
+		}
+		handle @designed {
+			request_header -If-Match
+			request_header -If-None-Match
+			request_header -If-Modified-Since
+			request_header -If-Unmodified-Since
+			request_header -If-Range
+			request_header -Range
+			header -ETag
+			header -Last-Modified
+			rewrite * /404.html
+			encode zstd gzip
+			file_server
+		}
+		handle {
+			respond "{err.status_code} {err.status_text}"
+		}
+	}
+
+	# Every other error, and a 404 where the repository has no designed page:
+	# a short plain text.
 	handle_errors {
 		import augustiner_headers
 		respond "{err.status_code} {err.status_text}"
