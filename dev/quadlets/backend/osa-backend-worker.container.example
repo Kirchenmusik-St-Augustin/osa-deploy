@@ -8,11 +8,9 @@ ContainerName=osa-backend-worker
 Pod=osa-backend.pod
 Image=osa-backend-dev.build
 Environment=SKIP_MIGRATIONS=true
-# Same watchfiles polling quirk as osa-backend.container.example's uvicorn
-# --reload -- arq's own --watch flag below is built on the same
-# watchfiles library, and Podman bind mounts don't reliably deliver
-# inotify events either way.
-Environment=WATCHFILES_FORCE_POLLING=true
+# No WATCHFILES_FORCE_POLLING, for the same reason as in
+# osa-backend.container.example: arq's --watch below is built on the same
+# watchfiles library, and inotify events do arrive through the bind mount.
 Volume=%h/projects/osa-fastapi-vue/osa-backend:/app:Z
 # Git metadata stays read-only so a compromised dependency cannot plant hooks
 # that later run on the host.
@@ -20,11 +18,13 @@ Volume=%h/projects/osa-fastapi-vue/osa-backend/.git:/app/.git:ro,Z
 NoNewPrivileges=true
 DropCapability=all
 EnvironmentFile=%h/.env/osa-backend.env
-# --watch /app: restarts the worker on source changes, mirroring the
-# backend container's uvicorn --reload dev convenience. Never used in
+# --watch /app/app: restarts the worker on source changes, mirroring the
+# backend container's uvicorn --reload dev convenience, and like it limited
+# to the application package -- the mounted tree also holds .git, tool
+# caches and coverage output that never need a restart. Never used in
 # production (see templates/osa-backend-worker.container.j2's Exec=), where
 # the image is immutable per release and nothing needs watching.
-Exec=arq app.worker.settings.WorkerSettings --watch /app
+Exec=arq app.worker.settings.WorkerSettings --watch /app/app
 # Deliberately not ReadOnly=true, unlike the production worker template's
 # equivalent: the source tree is bind-mounted writable for hot reload and
 # the container is rebuilt on every source change. It still holds the

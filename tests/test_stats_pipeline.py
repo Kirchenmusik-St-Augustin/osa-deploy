@@ -22,10 +22,15 @@ from augustiner_stats.pipeline import (
     Settings,
     run,
 )
+from augustiner_stats.pseudonym import pseudonymous_address
 from tests.stats_helpers import FIREFOX, GOOGLEBOT, VIENNA, at, caddy_line
 
 NOW = datetime(2026, 11, 26, 14, 5, tzinfo=VIENNA)
 READER = "203.0.113.17"
+# A fixed month secret makes the pseudonymous address predictable. With a
+# random one, the replaced last octet is 17 or 170-179 in 11 of 256 runs, and
+# a plain substring check for READER then fails although nothing leaked.
+NOVEMBER_SECRET = bytes(32)
 CLOUD = "198.51.100.40"
 HOSTS = frozenset({"augustinerkirche.at", "www.augustinerkirche.at", "hochamt.at"})
 
@@ -94,8 +99,10 @@ def stage(tmp_path: Path) -> Settings:
 
 
 def test_a_run_closes_past_days_and_renders_the_dashboard(stage: Settings) -> None:
-    run(stage, NOW, Geodata.load)
     layout = Layout(stage.data)
+    layout.create()
+    (layout.state / "secret-2026-11").write_bytes(NOVEMBER_SECRET)
+    run(stage, NOW, Geodata.load)
     assert layout.finished_days() == {date(2026, 10, 31), date(2026, 11, 25)}
     queue = (layout.state / "goaccess-queue").read_text(encoding="utf-8").split()
     assert queue == ["2026-10-31", "2026-11-25"]
@@ -115,7 +122,10 @@ def test_a_run_closes_past_days_and_renders_the_dashboard(stage: Settings) -> No
     with gzip.open(layout.days / "2026-11-25.menschen.log.gz", "rt") as stream:
         people = stream.read().splitlines()
     assert len(people) == 2
-    assert all(line.split()[1].startswith("203.0.113.") for line in people)
+    pseudonym = pseudonymous_address(READER, NOVEMBER_SECRET)
+    assert pseudonym.startswith("203.0.113.")
+    assert not pseudonym.startswith(READER)
+    assert [line.split()[1] for line in people] == [pseudonym, pseudonym]
     assert all(READER not in line for line in people)
     assert all("rv:133.0" not in line for line in people)
     with gzip.open(layout.days / "2026-11-25.automatisch.log.gz", "rt") as stream:
