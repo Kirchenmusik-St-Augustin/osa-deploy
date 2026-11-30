@@ -445,17 +445,66 @@ def test_refused_paths_answer_like_a_missing_file(tmp_path: Path) -> None:
     assert refusals == ["respond @not_read 405"]
 
 
-def test_a_missing_file_answers_404_with_the_site_headers(tmp_path: Path) -> None:
+def _error_route(block: str, opening: str) -> str:
+    start = block.index(opening)
+    # No newline after the brace: the last route closes the site block, whose
+    # own closing line _site_block leaves out.
+    return block[start : block.index("\n\t}", start) + 1]
+
+
+def test_a_404_shows_the_designed_page_of_the_site(tmp_path: Path) -> None:
     rendered = render_template(
         tmp_path, CADDYFILE_TEMPLATE, augustiner_domain="www.church-tests.org"
     )
     block = _site_block(rendered, "www.church-tests.org")
-    errors = block[block.index("\thandle_errors {\n") :]
+    errors = _error_route(block, "\thandle_errors 404 {\n")
     assert "\t\timport augustiner_headers\n" in errors
-    # The real status, never a soft 404 with a page of the site.
-    assert '\t\trespond "{err.status_code} {err.status_text}"\n' in errors
-    assert "file_server" not in errors
+    assert '\t\theader Cache-Control "no-store"\n' in errors
+    designed = errors[errors.index("\t\thandle @designed {\n") :]
+    # Only where the page exists, and only for a request that asks for a page:
+    # the data the scripts load and missing images keep the short text.
+    designed_matcher = (
+        "\t\t@designed {\n"
+        "\t\t\tfile /404.html\n"
+        "\t\t\theader Accept *text/html*\n"
+        "\t\t}\n"
+    )
+    assert designed_matcher in errors
+    # Without these, file_server answers a conditional or range request for
+    # the error page with the bare status and no body.
+    for name in (
+        "If-Match",
+        "If-None-Match",
+        "If-Modified-Since",
+        "If-Unmodified-Since",
+        "If-Range",
+        "Range",
+    ):
+        assert designed.index(f"request_header -{name}\n") < designed.index(
+            "file_server"
+        )
+    assert "\t\t\theader -ETag\n" in designed
+    assert "\t\t\theader -Last-Modified\n" in designed
+    assert designed.index("rewrite * /404.html") < designed.index("file_server")
     assert "redir" not in errors
+
+
+def test_a_404_without_the_designed_page_and_other_errors_answer_as_text(
+    tmp_path: Path,
+) -> None:
+    rendered = render_template(
+        tmp_path, CADDYFILE_TEMPLATE, augustiner_domain="www.church-tests.org"
+    )
+    block = _site_block(rendered, "www.church-tests.org")
+    text = '\t\trespond "{err.status_code} {err.status_text}"\n'
+    designed_404 = _error_route(block, "\thandle_errors 404 {\n")
+    fallback = designed_404[designed_404.index("\t\thandle {\n") :]
+    assert text.replace("\t\t", "\t\t\t", 1) in fallback
+    others = _error_route(block, "\thandle_errors {\n")
+    assert "\t\timport augustiner_headers\n" in others
+    assert text in others
+    assert "file_server" not in others
+    assert "redir" not in others
 
 
 def test_data_tables_stay_out_of_search_results(tmp_path: Path) -> None:

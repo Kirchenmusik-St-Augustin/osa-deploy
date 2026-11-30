@@ -7,9 +7,12 @@ Requires=osa-backend-dev-build.service
 ContainerName=osa-backend
 Pod=osa-backend.pod
 Image=osa-backend-dev.build
-# uvicorn's --reload file watcher doesn't reliably see change events over a
-# Podman bind mount without polling.
-Environment=WATCHFILES_FORCE_POLLING=true
+# No WATCHFILES_FORCE_POLLING: rootless Podman on a local Linux filesystem
+# delivers inotify events through the bind mount, so uvicorn --reload (which
+# the image's dev CMD limits to app/) reacts instantly at no idle cost.
+# Polling instead walks the watched tree every 300 ms and kept a CPU core
+# busy around the clock. Only set it on hosts where events demonstrably
+# don't arrive (e.g. a source tree on a network or VM-shared filesystem).
 Volume=%h/projects/osa-fastapi-vue/osa-backend:/app:Z
 # Git metadata stays read-only so a compromised dependency cannot plant hooks
 # that later run on the host.
