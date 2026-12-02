@@ -1,5 +1,9 @@
 """One hourly run: read the raw log, close past days, render the dashboard.
 
+Days are read and processed one after the other, never together: after a
+pause the run may have to close several busy days, and the memory limit of
+the container must hold only the largest of them.
+
 Data directory layout:
   state/   month secrets and the queue of closed days for GoAccess
   days/    per closed day: summary (JSON) and the two GoAccess line files
@@ -10,14 +14,25 @@ Data directory layout:
 import gzip
 import logging
 import shutil
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from augustiner_stats.accesslog import Request, read_unfinished
-from augustiner_stats.classify import classify_client, group_by_client
+from augustiner_stats.accesslog import (
+    LogPart,
+    Request,
+    log_parts,
+    open_days,
+    read_day,
+)
+from augustiner_stats.classify import (
+    ClientKey,
+    classify_client,
+    client_key,
+    group_by_client,
+)
 from augustiner_stats.dashboard import Site, Tab, render_archive, render_period
 from augustiner_stats.days import (
     UNKNOWN_COUNTRY,
@@ -91,15 +106,34 @@ class Geodata:
         return self.datacenters.lookup(ip) is not None
 
 
-@dataclass
+@dataclass(frozen=True, slots=True)
+class LineFields:
+    """How the GoAccess lines of one client read: which file, address, user, agent."""
+
+    report: str
+    address: str
+    user: str
+    agent: str
+
+
+@dataclass(frozen=True)
 class DayResult:
+    """A processed day; its GoAccess lines are made while they are written.
+
+    Building all lines up front would hold a second copy of the day in
+    memory, which is what a busy day cannot afford.
+    """
+
     summary: DaySummary
-    people_lines: list[str]
-    program_lines: list[str]
+    requests: Sequence[Request]
+    clients: Mapping[ClientKey, LineFields]
 
-
-def _in_time_order(lines: Iterable[tuple[datetime, str]]) -> list[str]:
-    return [line for _, line in sorted(lines, key=lambda item: item[0])]
+    def lines(self, report: str) -> Iterator[str]:
+        """The day's lines for one report, in order of time."""
+        for request in self.requests:
+            fields = self.clients[client_key(request)]
+            if fields.report == report:
+                yield goaccess_line(request, fields.address, fields.user, fields.agent)
 
 
 def process_day(
@@ -109,12 +143,12 @@ def process_day(
     geodata: Geodata,
     own_hosts: frozenset[str],
 ) -> DayResult:
-    """Classifies the day's clients and turns them into summary and lines."""
+    """Classifies the day's clients; requests must be in order of time."""
     people: list[Person] = []
     programs: list[Program] = []
-    people_lines: list[tuple[datetime, str]] = []
-    program_lines: list[tuple[datetime, str]] = []
-    for (ip, agent), client in group_by_client(requests).items():
+    clients: dict[ClientKey, LineFields] = {}
+    for key, client in group_by_client(requests).items():
+        ip, agent = key
         address = pseudonymous_address(ip, secret)
         category = classify_client(client, geodata.is_datacenter)
         if category is None:
@@ -122,18 +156,14 @@ def process_day(
             people.append(
                 Person(visitor_id(ip, agent, secret), geodata.country(ip), client)
             )
-            people_lines += [
-                (r.time, goaccess_line(r, address, NO_USER, header)) for r in client
-            ]
+            clients[key] = LineFields(PEOPLE, address, NO_USER, header)
             continue
         programs.append(Program(category.value, len(client)))
-        program_lines += [
-            (r.time, goaccess_line(r, address, category.token, agent)) for r in client
-        ]
+        clients[key] = LineFields(PROGRAMS, address, category.token, agent)
     return DayResult(
         summary=summarize(day, people, programs, own_hosts),
-        people_lines=_in_time_order(people_lines),
-        program_lines=_in_time_order(program_lines),
+        requests=requests,
+        clients=clients,
     )
 
 
@@ -146,14 +176,16 @@ def _write_text(path: Path, text: str) -> None:
     temporary.replace(path)
 
 
-def _write_lines(path: Path, lines: Sequence[str]) -> None:
-    text = "".join(f"{line}\n" for line in lines)
-    if path.suffix != ".gz":
-        _write_text(path, text)
-        return
+def _write_lines(path: Path, lines: Iterable[str]) -> None:
+    """Writes line by line, so a day's lines never sit in memory as one text."""
     temporary = path.with_name(path.name + ".tmp")
-    with gzip.open(temporary, "wt", encoding="utf-8") as stream:
-        stream.write(text)
+    with (
+        gzip.open(temporary, "wt", encoding="utf-8")
+        if path.suffix == ".gz"
+        else temporary.open("w", encoding="utf-8")
+    ) as stream:
+        for line in lines:
+            stream.write(f"{line}\n")
     temporary.replace(path)
 
 
@@ -190,18 +222,18 @@ class Layout:
 
     def store_day(self, result: DayResult) -> None:
         day = result.summary.day.isoformat()
-        _write_lines(self.days / f"{day}.{PEOPLE}.log.gz", result.people_lines)
-        _write_lines(self.days / f"{day}.{PROGRAMS}.log.gz", result.program_lines)
+        _write_lines(self.days / f"{day}.{PEOPLE}.log.gz", result.lines(PEOPLE))
+        _write_lines(self.days / f"{day}.{PROGRAMS}.log.gz", result.lines(PROGRAMS))
         write_summary(self.days / f"{day}.json", result.summary)
         with (self.state / QUEUE).open("a", encoding="utf-8") as queue:
             queue.write(f"{day}\n")
 
     def store_current(self, result: DayResult | None) -> None:
         _write_lines(
-            self.current / f"{PEOPLE}.log", result.people_lines if result else []
+            self.current / f"{PEOPLE}.log", result.lines(PEOPLE) if result else []
         )
         _write_lines(
-            self.current / f"{PROGRAMS}.log", result.program_lines if result else []
+            self.current / f"{PROGRAMS}.log", result.lines(PROGRAMS) if result else []
         )
         today = self.current / "today.json"
         if result is None:
@@ -274,6 +306,38 @@ def write_pages(
     _write_text(www / "archiv.html", render_archive(site, months))
 
 
+@dataclass(frozen=True)
+class DayJob:
+    """What processing any one day needs; one day at a time goes through it."""
+
+    settings: Settings
+    parts: Sequence[LogPart]
+    secrets: MonthSecrets
+    geodata: Geodata
+
+    def process(self, day: date) -> DayResult | None:
+        requests = read_day(self.parts, day, self.settings.zone)
+        if not requests:
+            return None
+        LOG.info("read %d requests of %s", len(requests), day)
+        return process_day(
+            day,
+            requests,
+            self.secrets.for_day(day),
+            self.geodata,
+            self.settings.own_hosts,
+        )
+
+
+def _close_day(job: DayJob, layout: Layout, day: date) -> None:
+    """Its own function, so the day's requests are freed before the next day."""
+    result = job.process(day)
+    if result is None:
+        return
+    layout.store_day(result)
+    LOG.info("closed %s", day)
+
+
 def run(
     settings: Settings, now: datetime, geodata_loader: Callable[[Path], Geodata]
 ) -> None:
@@ -281,23 +345,13 @@ def run(
     layout.create()
     _require_space(settings.data, settings.min_free_mb)
     today = now.date()
-    reading = read_unfinished(settings.logs, layout.finished_days(), settings.zone)
+    parts = log_parts(settings.logs, settings.zone)
     geodata = geodata_loader(layout.geo)
-    secrets = MonthSecrets(layout.state)
-    current: DayResult | None = None
-    for day in sorted(reading.days):
-        if day > today:
-            continue
-        result = process_day(
-            day, reading.days[day], secrets.for_day(day), geodata, settings.own_hosts
-        )
-        if day == today:
-            current = result
-            continue
-        layout.store_day(result)
-        LOG.info("closed %s", day)
-    layout.store_current(current)
-    _forget_closed_months(secrets, today)
+    job = DayJob(settings, parts, MonthSecrets(layout.state), geodata)
+    for day in open_days(parts, layout.finished_days(), today):
+        _close_day(job, layout, day)
+    layout.store_current(job.process(today))
+    _forget_closed_months(job.secrets, today)
     layout.remove_expired(today)
     titles = page_titles(settings.site, SITE_NAME)
     has_geodata = geodata.countries.available

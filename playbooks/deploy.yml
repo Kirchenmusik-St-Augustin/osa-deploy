@@ -487,7 +487,7 @@
         path: "{{ remote_quadlet_base }}/augustiner-stats/augustiner-stats-filter.container"
         state: absent
 
-    - name: Copy the native systemd units (podman-prune service and timer, augustiner-pull and statistics timers; not Quadlets, separate target path)
+    - name: Copy the native systemd units (podman-prune service and timer, augustiner-pull and statistics timers, the job alarm and its drop-in for podman-auto-update; not Quadlets, separate target path)
       tags: [always]
       ansible.builtin.copy:
         src: "{{ local_timers_path }}/"

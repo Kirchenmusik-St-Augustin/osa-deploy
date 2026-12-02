@@ -1,0 +1,20 @@
+[Unit]
+Description=Mail an alarm about the failed job %i
+# Started through OnFailure=job-alarm@%n.service by every job of this host
+# (statistics, website mirror, podman-prune, podman-auto-update). At most one
+# mail per job every six hours: a job that keeps failing (the website mirror
+# runs every five minutes) would otherwise flood the mailbox and use up the
+# monthly quota of the mail account that OSA's own mails depend on. A start
+# refused by this limit only shows in the journal; the first failure after
+# the six hours mails again.
+StartLimitIntervalSec=6h
+StartLimitBurst=1
+
+[Service]
+Type=oneshot
+# The end of the failed job's journal goes to the mailer of the OSA backend,
+# which holds the SMTP settings and logs every mail; the worker container is
+# the one that runs the operational scripts. The unit name reaches the shell
+# as a positional argument ($$1 is a literal $1 for systemd), never as part
+# of the script itself.
+ExecStart=/bin/sh -c 'journalctl --user --unit="$$1" --lines=40 --no-pager --output=short-iso | /usr/bin/podman exec -i osa-backend-worker python scripts/send_job_alert.py --job "$$1"' job-alarm %i

@@ -1,5 +1,7 @@
 [Unit]
 Description=Podman garbage collector
+# A failure mails an alarm (systemd-timers/job-alarm@.service).
+OnFailure=job-alarm@%n.service
 
 [Service]
 Type=oneshot

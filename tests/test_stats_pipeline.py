@@ -2,15 +2,17 @@
 
 import gzip
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.error import URLError
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from augustiner_stats import __main__ as cli
-from augustiner_stats import geodata
+from augustiner_stats import geodata, pipeline
+from augustiner_stats.accesslog import LogPart, Request
 from augustiner_stats.geodata import GeodataError, fetch, update
 from augustiner_stats.ipranges import AddressLookup, write_table
 from augustiner_stats.pipeline import (
@@ -150,6 +152,89 @@ def test_a_second_run_closes_nothing_twice(stage: Settings) -> None:
         .split()
     )
     assert queue == ["2026-10-31", "2026-11-25"]
+
+
+# Client-controlled values that made the standard library raise ValueError.
+# One such request kept its day from ever closing: every later hourly run
+# failed on it again until the raw log rolled away.
+UNSPLITTABLE_REFERERS = [
+    "http://[evil/",
+    "https://[abc]/x",
+    "http://ex＃ample.com/",
+]
+HUGE_VERSION = f"Mozilla/5.0 Chrome/{'9' * 5000} Safari/537.36"
+
+
+def test_hostile_client_values_cannot_stop_a_day_from_closing(
+    tmp_path: Path,
+) -> None:
+    config = settings(tmp_path)
+    moment = at("2026-11-25 09:00:00")
+    hostile = [
+        line
+        for referer in UNSPLITTABLE_REFERERS
+        for line in (
+            caddy_line(moment, uri="/pages/musik.html", referer=referer),
+            caddy_line(moment, ip="192.0.2.9", uri="/", referer=referer),
+        )
+    ]
+    write_log(
+        config.logs,
+        [
+            *hostile,
+            caddy_line(moment, uri="/data/navigation.json"),
+            caddy_line(moment, ip="192.0.2.10", uri="//[x/wp-login.php", status=404),
+            caddy_line(moment, ip="192.0.2.11", agent=HUGE_VERSION),
+        ],
+    )
+    run(config, NOW, Geodata.load)
+    layout = Layout(config.data)
+    assert layout.finished_days() == {date(2026, 11, 25)}
+    summary = json.loads((layout.days / "2026-11-25.json").read_text(encoding="utf-8"))
+    assert summary["sources"] == {"Direkt": 1}
+    with gzip.open(layout.days / "2026-11-25.automatisch.log.gz", "rt") as stream:
+        programs = stream.read()
+    assert "//[x/wp-login.php" in programs
+    assert all('" 200 5120 "-" "' in line for line in programs.splitlines()[:3])
+
+
+def test_a_pause_is_caught_up_one_day_at_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = settings(tmp_path)
+    write_log(
+        config.logs,
+        [
+            *reading("2026-11-23 09:00:00"),
+            *reading("2026-11-23 09:00:30", ip="203.0.113.99"),
+            *reading("2026-11-24 09:00:00"),
+            *reading("2026-11-26 09:00:00"),
+        ],
+    )
+    held: list[tuple[date, set[date]]] = []
+    original = pipeline.read_day
+
+    def spy(parts: Sequence[LogPart], day: date, zone: ZoneInfo) -> list[Request]:
+        requests = original(parts, day, zone)
+        held.append((day, {request.time.date() for request in requests}))
+        return requests
+
+    monkeypatch.setattr(pipeline, "read_day", spy)
+    run(config, NOW, Geodata.load)
+    # The 25th had no request and stays open; every call held only its day.
+    assert held == [
+        (date(2026, 11, 23), {date(2026, 11, 23)}),
+        (date(2026, 11, 24), {date(2026, 11, 24)}),
+        (date(2026, 11, 25), set()),
+        (date(2026, 11, 26), {date(2026, 11, 26)}),
+    ]
+    layout = Layout(config.data)
+    queue = (layout.state / "goaccess-queue").read_text(encoding="utf-8").split()
+    assert queue == ["2026-11-23", "2026-11-24"]
+    with gzip.open(layout.days / "2026-11-23.menschen.log.gz", "rt") as stream:
+        times = [line.split()[3] for line in stream.read().splitlines()]
+    assert times == sorted(times)
+    assert len(times) == 4
 
 
 def test_a_quiet_day_leaves_empty_current_files(tmp_path: Path) -> None:

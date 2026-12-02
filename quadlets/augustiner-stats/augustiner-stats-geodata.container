@@ -1,5 +1,7 @@
 [Unit]
 Description=Fetch the country and network lists of DB-IP Lite for the visitor statistics
+# A failure mails an alarm (systemd-timers/job-alarm@.service).
+OnFailure=job-alarm@%n.service
 Wants=network-online.target
 After=network-online.target
 
@@ -23,6 +25,13 @@ Environment=TZ=Europe/Vienna
 
 Volume=%h/data/augustiner-stats:/data:rw,z
 Volume=%h/.config/containers/systemd/augustiner-stats:/opt/augustiner-stats:ro,z
+
+# The job runs in the foreground (Type=oneshot), so podman run already hands
+# its output to the journal of this unit. Podman's default journald log
+# driver would write every line a second time; with none, conmon keeps no
+# copy. Nothing is lost: the container is removed after each run, so there
+# is no podman logs to read anyway.
+LogDriver=none
 
 ReadOnly=true
 NoNewPrivileges=true

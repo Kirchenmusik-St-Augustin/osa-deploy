@@ -330,6 +330,8 @@ def test_the_mirror_container_is_pinned_and_hardened() -> None:
     assert _unit_values(PULL_QUADLET, "DropCapability") == ["all"]
     assert _unit_values(PULL_QUADLET, "Type") == ["oneshot"]
     assert "[Install]" not in PULL_QUADLET.read_text(encoding="utf-8").splitlines()
+    # In the foreground, podman run hands the output to the journal already.
+    assert _unit_values(PULL_QUADLET, "LogDriver") == ["none"]
 
 
 def test_the_mirror_fetches_over_ssh_with_read_only_key_files() -> None:

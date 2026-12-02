@@ -1,5 +1,7 @@
 [Unit]
 Description=Mirror the static website of the Augustinian church from GitHub
+# A failure mails an alarm (systemd-timers/job-alarm@.service).
+OnFailure=job-alarm@%n.service
 Wants=network-online.target
 After=network-online.target
 
@@ -33,6 +35,13 @@ Volume=%h/.config/containers/systemd/augustiner/known_hosts:/opt/augustiner/know
 # The private deploy key; deploy.yml copies it from the stage's
 # secrets/augustiner-pull.key (vault-encrypted) like every other secret.
 Volume=%h/.env/augustiner-pull.key:/opt/augustiner/deploy.key:ro,z
+
+# The job runs in the foreground (Type=oneshot), so podman run already hands
+# its output to the journal of this unit. Podman's default journald log
+# driver would write every line a second time; with none, conmon keeps no
+# copy. Nothing is lost: the container is removed after each run, so there
+# is no podman logs to read anyway.
+LogDriver=none
 
 ReadOnly=true
 NoNewPrivileges=true

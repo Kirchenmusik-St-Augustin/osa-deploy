@@ -12,13 +12,15 @@ OTHER = "Andere"
 
 # Checked in this order: several browsers name others in their header
 # (Edge and Opera say "Chrome", Chrome says "Safari").
+# At most six digits per version: int() refuses strings of more than 4300
+# digits, and a header is whatever the client sends.
 _BROWSERS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("Samsung Internet", re.compile(r"SamsungBrowser/(\d+)")),
-    ("Opera", re.compile(r"(?:OPR|Opera)/(\d+)")),
-    ("Edge", re.compile(r"Edg(?:e|A|iOS)?/(\d+)")),
-    ("Firefox", re.compile(r"(?:Firefox|FxiOS)/(\d+)")),
-    ("Chrome", re.compile(r"(?:Chrome|CriOS)/(\d+)")),
-    ("Safari", re.compile(r"Version/(\d+)[\d.]* (?:Mobile/\S+ )?Safari/")),
+    ("Samsung Internet", re.compile(r"SamsungBrowser/(\d{1,6})")),
+    ("Opera", re.compile(r"(?:OPR|Opera)/(\d{1,6})")),
+    ("Edge", re.compile(r"Edg(?:e|A|iOS)?/(\d{1,6})")),
+    ("Firefox", re.compile(r"(?:Firefox|FxiOS)/(\d{1,6})")),
+    ("Chrome", re.compile(r"(?:Chrome|CriOS)/(\d{1,6})")),
+    ("Safari", re.compile(r"Version/(\d{1,6})[\d.]* (?:Mobile/\S+ )?Safari/")),
 )
 _SYSTEMS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("iPadOS", re.compile(r"\biPad\b")),

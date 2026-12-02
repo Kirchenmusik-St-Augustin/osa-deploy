@@ -106,6 +106,10 @@ def test_visitor_ids_depend_on_address_header_and_month() -> None:
         ("https://t.co/abc", "", SOCIAL),
         ("https://www.erzdioezese-wien.at/", "", OTHER_SITES),
         ("https://www.google.com/", "utm_source=pfarrblatt&utm_medium=print", CAMPAIGN),
+        # Unreadable Referer headers name no other site.
+        ("http://[evil/", "", DIRECT),
+        ("https://[abc]/x", "", DIRECT),
+        ("http://ex\uff03ample.com/", "", DIRECT),
     ],
 )
 def test_where_a_visit_came_from(referer: str, query: str, expected: str) -> None:
@@ -262,6 +266,8 @@ def test_quotes_and_controls_cannot_break_a_line() -> None:
     assert "\n" not in line
     assert '"GET /a%20b HTTP/1.1"' in line
     assert '"-" "Evil 200 1 xnext"' in line
+    unsplittable = request("2026-11-26 10:00:00", referer="http://[evil/")
+    assert '" 200 5120 "-" "' in goaccess_line(unsplittable, "1.2.3.4", "-", "x")
     assert goaccess_line(
         request("2026-11-26 10:00:00", agent=""), "1.2.3.4", "-", ""
     ).endswith('"-" 1500')
