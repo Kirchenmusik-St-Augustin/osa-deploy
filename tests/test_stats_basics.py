@@ -2,11 +2,20 @@
 
 import gzip
 import json
+from datetime import date, datetime
 from pathlib import Path
 
 import pytest
 
-from augustiner_stats.accesslog import parse_line, read_unfinished
+from augustiner_stats.accesslog import (
+    LogPart,
+    log_parts,
+    open_days,
+    parse_line,
+    parts_for,
+    read_day,
+    split_url,
+)
 from augustiner_stats.ipranges import AddressLookup, RangeTable, write_table
 from augustiner_stats.pages import (
     is_page_view,
@@ -84,6 +93,40 @@ def test_missing_headers_leave_empty_texts() -> None:
 
 
 @pytest.mark.parametrize(
+    ("uri", "path", "query"),
+    [
+        ("//wp-login.php", "//wp-login.php", ""),
+        ("//[x/admin?utm_source=a", "//[x/admin", "utm_source=a"),
+        ("/a?b=1#frag", "/a", "b=1"),
+        ("?only=query", "/", "only=query"),
+    ],
+    ids=["double-slash", "unclosed-bracket", "fragment", "no-path"],
+)
+def test_the_request_target_splits_into_path_and_query(
+    uri: str, path: str, query: str
+) -> None:
+    parsed = parse_line(caddy_line(at("2026-11-26 10:00:00"), uri=uri), VIENNA)
+    assert parsed is not None
+    assert (parsed.path, parsed.query) == (path, query)
+
+
+@pytest.mark.parametrize(
+    ("text", "host"),
+    [
+        ("https://www.google.at/search", "www.google.at"),
+        ("http://[evil/", None),
+        ("https://[abc]/x", None),
+        ("http://ex＃ample.com/", None),
+    ],
+    ids=["plain", "unclosed-bracket", "bracketed-name", "nfkc-separator"],
+)
+def test_an_unsplittable_url_gives_none(text: str, host: str | None) -> None:
+    parts = split_url(text)
+    assert (parts.hostname if parts else None) == host
+    assert (parts is None) == (host is None)
+
+
+@pytest.mark.parametrize(
     "line",
     [
         "not json",
@@ -104,32 +147,142 @@ def test_incomplete_lines_are_refused(line: str) -> None:
     assert parse_line(line, VIENNA) is None
 
 
-def test_reading_skips_finished_days_and_counts_bad_lines(tmp_path: Path) -> None:
-    rolled = tmp_path / "access-2026-11-25T23-00-00.000.log.gz"
-    with gzip.open(rolled, "wt", encoding="utf-8") as stream:
-        stream.write(caddy_line(at("2026-11-25 22:00:00"), uri="/old") + "\n")
-        stream.write(caddy_line(at("2026-11-26 00:10:00"), uri="/b") + "\n")
-    (tmp_path / "access.log").write_text(
-        "\n".join(
-            [
-                caddy_line(at("2026-11-26 00:05:00"), uri="/a"),
-                "garbage",
-                "",
-                caddy_line(at("2026-11-27 08:00:00"), uri="/c"),
-            ]
-        ),
-        encoding="utf-8",
+def write_part(path: Path, lines: list[str]) -> None:
+    text = "".join(f"{line}\n" for line in lines)
+    if path.suffix == ".gz":
+        with gzip.open(path, "wt", encoding="utf-8") as stream:
+            stream.write(text)
+        return
+    path.write_text(text, encoding="utf-8")
+
+
+def rolled(directory: Path, name: str, *whens: str) -> Path:
+    path = directory / f"access-{name}-size.log.gz"
+    write_part(path, [caddy_line(at(when), uri=f"/{when[-8:]}") for when in whens])
+    return path
+
+
+def test_a_day_is_read_from_its_parts_with_bad_lines_counted(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    rolled(
+        tmp_path,
+        "2026-11-25T23-10-00.000",
+        "2026-11-25 22:00:00",
+        "2026-11-26 00:10:00",
     )
-    reading = read_unfinished(tmp_path, {at("2026-11-25 12:00:00").date()}, VIENNA)
-    assert reading.malformed == 1
-    assert sorted(reading.days) == [
-        at("2026-11-26 00:00:00").date(),
-        at("2026-11-27 00:00:00").date(),
+    write_part(
+        tmp_path / "access.log",
+        [
+            # Written a little after the last line of the rolled part, but
+            # for a request that ended earlier: still the same day.
+            caddy_line(at("2026-11-26 00:05:00"), uri="/a"),
+            "garbage",
+            "",
+            caddy_line(at("2026-11-27 08:00:00"), uri="/c"),
+        ],
+    )
+    parts = log_parts(tmp_path, VIENNA)
+    assert [part.start for part in parts] == [
+        at("2026-11-25 22:00:00"),
+        at("2026-11-26 00:05:00"),
     ]
-    assert [r.path for r in reading.days[at("2026-11-26 00:00:00").date()]] == [
-        "/a",
-        "/b",
+    with caplog.at_level("WARNING"):
+        requests = read_day(parts, date(2026, 11, 26), VIENNA)
+    assert [request.path for request in requests] == ["/a", "/00:10:00"]
+    assert "skipped 1 unreadable log lines while reading 2026-11-26" in caplog.text
+
+
+def test_only_the_parts_that_touch_a_day_are_opened(tmp_path: Path) -> None:
+    rolled(tmp_path, "2026-11-24T10-00-00.000", "2026-11-23 08:00:00")
+    rolled(tmp_path, "2026-11-25T23-55-00.000", "2026-11-24 10:00:00")
+    rolled(tmp_path, "2026-11-26T12-00-00.000", "2026-11-25 23:55:00")
+    rolled(tmp_path, "2026-11-27T12-00-00.000", "2026-11-26 12:00:00")
+    write_part(tmp_path / "access.log", [caddy_line(at("2026-11-27 12:00:00"))])
+    (tmp_path / "access-2026-11-28T00-00-00.000-size.log.gz").write_bytes(
+        gzip.compress(b"garbage\n")
+    )
+    parts = log_parts(tmp_path, VIENNA)
+    assert len(parts) == 5
+
+    def names(day: date) -> list[str]:
+        return [
+            part.path.name[7:17] if part.path.suffix == ".gz" else "live"
+            for part in parts_for(parts, day, VIENNA)
+        ]
+
+    # The part starting 23:55 on the 25th runs into the 26th; the part
+    # starting on the 24th ends where it starts, before the 26th.
+    assert names(date(2026, 11, 26)) == ["2026-11-25", "2026-11-26", "2026-11-27"]
+    assert names(date(2026, 11, 23)) == ["2026-11-24"]
+    assert names(date(2026, 11, 28)) == ["live"]
+    assert names(date(2026, 11, 22)) == []
+
+
+def part(name: str, start: datetime) -> LogPart:
+    return LogPart(Path(name), start)
+
+
+@pytest.mark.parametrize(
+    ("following", "for_25th", "for_26th"),
+    [
+        (at("2026-11-26 00:09:59"), ["a", "b"], ["a", "b"]),
+        (at("2026-11-26 00:10:00"), ["a"], ["a", "b"]),
+        (at("2026-11-25 23:50:00"), ["a", "b"], ["a", "b"]),
+        (at("2026-11-25 23:49:59"), ["a", "b"], ["b"]),
+    ],
+    ids=[
+        "starts-inside-margin",
+        "starts-after-margin",
+        "ends-inside-margin",
+        "ends-before",
+    ],
+)
+def test_parts_overlap_by_ten_minutes(
+    following: datetime, for_25th: list[str], for_26th: list[str]
+) -> None:
+    parts = [part("a", at("2026-11-25 12:00:00")), part("b", following)]
+
+    def names(day: date) -> list[str]:
+        return [str(chosen.path) for chosen in parts_for(parts, day, VIENNA)]
+
+    assert names(date(2026, 11, 25)) == for_25th
+    assert names(date(2026, 11, 26)) == for_26th
+
+
+def test_a_day_with_a_clock_change_spans_its_local_hours() -> None:
+    # 25 October 2026 has 25 hours; a part starting at 23:30 still belongs to it.
+    parts = [
+        part("a", datetime(2026, 10, 25, 0, 30, tzinfo=VIENNA)),
+        part("b", datetime(2026, 10, 25, 23, 30, tzinfo=VIENNA)),
     ]
+    assert parts_for(parts, date(2026, 10, 25), VIENNA) == parts
+
+
+def test_open_days_are_the_past_days_not_yet_closed(tmp_path: Path) -> None:
+    rolled(tmp_path, "2026-11-25T12-00-00.000", "2026-11-23 00:05:00")
+    parts = log_parts(tmp_path, VIENNA)
+    finished = {date(2026, 11, 24)}
+    # The margin before the first request reaches back into the 22nd.
+    assert open_days(parts, finished, date(2026, 11, 26)) == [
+        date(2026, 11, 22),
+        date(2026, 11, 23),
+        date(2026, 11, 25),
+    ]
+    assert open_days(parts, finished, date(2026, 11, 22)) == []
+    assert open_days([], finished, date(2026, 11, 26)) == []
+
+
+def test_strings_of_a_day_are_shared() -> None:
+    pool: dict[str, str] = {}
+    uri = "/pages/musik.html"
+    first = parse_line(caddy_line(at("2026-11-26 10:00:00"), uri=uri), VIENNA, pool)
+    second = parse_line(caddy_line(at("2026-11-26 10:01:00"), uri=uri), VIENNA, pool)
+    assert first is not None
+    assert second is not None
+    assert first.user_agent is second.user_agent
+    assert first.host is second.host
+    assert first.path is second.path
 
 
 # --- browsers ------------------------------------------------------------------
@@ -179,6 +332,8 @@ def test_reading_skips_finished_days_and_counts_bad_lines(tmp_path: Path) -> Non
             "Computer",
         ),
         ("Lynx/2.9.0", "Andere", None, "Andere", "Computer"),
+        # int() refuses more than 4300 digits; the pattern takes six at most.
+        (f"Mozilla/5.0 Chrome/{'9' * 5000}", "Chrome", 999999, "Andere", "Computer"),
     ],
 )
 def test_the_browser_family_and_device_are_recognised(

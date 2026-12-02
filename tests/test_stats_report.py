@@ -397,7 +397,7 @@ def test_every_statistics_container_is_pinned_and_hardened(filter_unit: str) -> 
 
 
 @pytest.mark.parametrize(
-    ("name", "memory"), [("filter", "256m"), ("report", "384m"), ("geodata", "256m")]
+    ("name", "memory"), [("filter", "512m"), ("report", "384m"), ("geodata", "256m")]
 )
 def test_every_statistics_container_has_a_memory_limit(
     filter_unit: str, name: str, memory: str

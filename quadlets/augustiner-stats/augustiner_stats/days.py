@@ -8,9 +8,9 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
 from typing import cast
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode
 
-from augustiner_stats.accesslog import Request
+from augustiner_stats.accesslog import Request, split_url
 from augustiner_stats.pages import is_page_view, language, page_of
 from augustiner_stats.useragent import parse_agent
 
@@ -65,7 +65,9 @@ def source_of(view: Request, own_hosts: frozenset[str]) -> str:
     """Where the first page of a visit was reached from."""
     if any(key.startswith("utm_") for key, _ in parse_qsl(view.query)):
         return CAMPAIGN
-    host = (urlsplit(view.referer).hostname or "").lower()
+    parts = split_url(view.referer)
+    # An unreadable Referer names no other site, so it counts like none.
+    host = ((parts.hostname if parts else None) or "").lower()
     if not host or host in own_hosts:
         return DIRECT
     if SEARCH_HOSTS.search(host):
@@ -323,8 +325,8 @@ def kept_query(query: str) -> str:
 
 
 def _referer(referer: str) -> str:
-    parts = urlsplit(referer)
-    if not parts.scheme or not parts.netloc:
+    parts = split_url(referer)
+    if parts is None or not parts.scheme or not parts.netloc:
         return "-"
     return _clean(f"{parts.scheme}://{parts.netloc}{parts.path}")
 
