@@ -104,6 +104,16 @@ runs containers. Containers are described as systemd Quadlets
   fetches the country and network lists of DB-IP Lite, the only statistics job
   with network access. Caddy serves the pages from
   `~/data/augustiner-stats/www` behind the login of the log viewer.
+- Alarms: when one of the host's short-lived jobs fails (the statistics jobs,
+  `augustiner-pull`, `podman-prune`, and `podman-auto-update` through a
+  drop-in), its `OnFailure=` starts `job-alarm@<job>.service`
+  (`systemd-timers/`). That unit pipes the last 40 journal lines of the job
+  into `scripts/send_job_alert.py` in the `osa-backend-worker` container, and
+  the backend mails them to `ALERT_EMAIL` (default `einteilung@hochamt.at`)
+  with the stage and the job in the subject. At most one mail per job every
+  six hours, so a job that keeps failing cannot flood the mailbox. The
+  nightly backup mails through the same path from inside the worker. A job
+  that no longer starts at all, or a stopped worker, sends nothing.
 
 ### 2.3 Container hardening
 
@@ -185,6 +195,10 @@ instead of waiting for the timer. Where the visitor statistics are enabled,
 `journalctl --user -u augustiner-stats-filter -u augustiner-stats-report -n 20`
 shows the last runs, and `systemctl --user start augustiner-stats-report.service`
 updates the statistics at once (the filter runs first).
+An alarm mail names the failed unit; `journalctl --user -u <unit> -n 50`
+shows the whole story, and `journalctl --user -u 'job-alarm@*'` whether the
+mail went out (a start refused within the six hours shows as `Start request
+repeated too quickly`).
 
 ### 3.2 Restart
 

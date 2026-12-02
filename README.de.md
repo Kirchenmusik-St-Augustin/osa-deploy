@@ -111,6 +111,17 @@ Services übersetzt.
   `augustiner-stats-geodata.timer` die Länder- und Netzlisten von DB-IP Lite,
   als einziger Statistik-Job mit Netzwerkzugang. Caddy liefert die Seiten aus
   `~/data/augustiner-stats/www` hinter dem Login des Log-Viewers aus.
+- Alarme: Scheitert einer der kurzlebigen Jobs des Hosts (die Statistik-Jobs,
+  `augustiner-pull`, `podman-prune` und über ein Drop-in
+  `podman-auto-update`), startet sein `OnFailure=` die Unit
+  `job-alarm@<Job>.service` (`systemd-timers/`). Sie reicht die letzten 40
+  Journalzeilen des Jobs an `scripts/send_job_alert.py` im Container
+  `osa-backend-worker` weiter, und das Backend schickt sie an `ALERT_EMAIL`
+  (Standard `einteilung@hochamt.at`), mit Stage und Job im Betreff. Höchstens
+  eine Mail pro Job alle sechs Stunden, damit ein dauerhaft scheiternder Job
+  das Postfach nicht flutet. Das nächtliche Backup meldet sich auf demselben
+  Weg aus dem Worker heraus. Ein Job, der gar nicht mehr startet, oder ein
+  gestoppter Worker schickt nichts.
 
 ### 2.3 Container-Härtung
 
@@ -197,6 +208,10 @@ kommen `augustiner-stats.timer` und `augustiner-stats-geodata.timer` dazu;
 `journalctl --user -u augustiner-stats-filter -u augustiner-stats-report -n 20`
 zeigt die letzten Läufe, und `systemctl --user start augustiner-stats-report.service`
 aktualisiert die Statistik sofort (der Filter läuft vorher).
+Eine Alarm-Mail nennt die gescheiterte Unit; `journalctl --user -u <Unit> -n 50`
+zeigt den ganzen Ablauf, und `journalctl --user -u 'job-alarm@*'`, ob die Mail
+hinausging (ein innerhalb der sechs Stunden abgewiesener Start erscheint als
+`Start request repeated too quickly`).
 
 ### 3.2 Neu starten
 

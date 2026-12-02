@@ -1,5 +1,7 @@
 [Unit]
 Description=Sort the visits of the static website into people and programs and render the statistics dashboard
+# A failure mails an alarm (systemd-timers/job-alarm@.service).
+OnFailure=job-alarm@%n.service
 
 # Short-lived: augustiner-stats-report.service pulls this unit in and starts
 # only after it has finished (Requires=/After= there); augustiner-stats.timer
@@ -30,6 +32,13 @@ Volume=%h/data/augustiner-logs:/logs:ro,z
 Volume=%h/data/augustiner/site:/site:ro,z
 Volume=%h/data/augustiner-stats:/data:rw,z
 Volume=%h/.config/containers/systemd/augustiner-stats:/opt/augustiner-stats:ro,z
+
+# The job runs in the foreground (Type=oneshot), so podman run already hands
+# its output to the journal of this unit. Podman's default journald log
+# driver would write every line a second time; with none, conmon keeps no
+# copy. Nothing is lost: the container is removed after each run, so there
+# is no podman logs to read anyway.
+LogDriver=none
 
 # The raw log holds full addresses; nothing of it may leave the host.
 Network=none

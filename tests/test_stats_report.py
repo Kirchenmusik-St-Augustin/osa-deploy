@@ -396,6 +396,13 @@ def test_every_statistics_container_is_pinned_and_hardened(filter_unit: str) -> 
         assert "[Install]" not in text.splitlines(), name
 
 
+def test_every_statistics_job_logs_each_line_once(filter_unit: str) -> None:
+    # A job in the foreground hands its output to the journal itself; the
+    # journald log driver would add a second copy of every line.
+    for name, text in _units(filter_unit).items():
+        assert _unit_values(text, "LogDriver") == ["none"], name
+
+
 @pytest.mark.parametrize(
     ("name", "memory"), [("filter", "512m"), ("report", "384m"), ("geodata", "256m")]
 )
