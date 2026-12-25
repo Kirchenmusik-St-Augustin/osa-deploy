@@ -42,14 +42,23 @@ AddCapability=CAP_NET_BIND_SERVICE
 
 # The VPS this runs on has 1.9GB total RAM across all 7 application
 # containers -- an unbounded container could starve every neighbor on an
-# OOM event. 96m is ~8x the observed idle RSS (roughly 12MB); this Caddy
-# instance terminates TLS for the stage's own domains and, where the
-# inventory enables it, one static website streamed from disk (~18MB RSS
-# while serving a 75MB video in a test), so traffic stays modest. Quadlet 5.4.2's
-# [Container] section has no native memory-limit key, so PodmanArgs= is
-# the only way to reach --memory. 64 PIDs covers Caddy's admin/worker
-# goroutine-backed processes with headroom.
-PodmanArgs=--memory=96m
+# OOM event, so the limit stays, but it must cover more than Caddy's heap.
+# The kernel charges the page cache of every file Caddy reads or writes to
+# this limit as well: the executable itself, the static website with its
+# videos, and the access log of the visitor statistics. A former limit of
+# 96m held about 65MB of heap during the Christmas traffic of 2026 and left
+# too little for the rest: the kernel kept evicting Caddy's own code and the
+# site's files, refaulted billions of pages, and stalled Caddy for minutes
+# at a time without ever killing it, so every domain behind it timed out
+# while the container counted as healthy. 256m leaves room for the heap plus
+# a working set of code and files; the containers together use about 350MB,
+# so the host keeps ample reserve. Caddy sets its Go memory limit
+# (GOMEMLIMIT) to 90% of this cgroup limit on its own (automemlimit), so the
+# collector already works toward it. Quadlet 5.4.2's [Container] section has
+# no native memory-limit key, so PodmanArgs= is the only way to reach
+# --memory. 64 PIDs covers Caddy's admin/worker goroutine-backed processes
+# with headroom.
+PodmanArgs=--memory=256m
 PidsLimit=64
 
 # Volatile storage for runtime data (required because the root filesystem is read-only).
