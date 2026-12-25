@@ -52,14 +52,22 @@ AddCapability=CAP_NET_BIND_SERVICE
 # at a time without ever killing it, so every domain behind it timed out
 # while the container counted as healthy. 256m leaves room for the heap plus
 # a working set of code and files; the containers together use about 350MB,
-# so the host keeps ample reserve. Caddy sets its Go memory limit
-# (GOMEMLIMIT) to 90% of this cgroup limit on its own (automemlimit), so the
-# collector already works toward it. Quadlet 5.4.2's [Container] section has
+# so the host keeps ample reserve. Quadlet 5.4.2's [Container] section has
 # no native memory-limit key, so PodmanArgs= is the only way to reach
 # --memory. 64 PIDs covers Caddy's admin/worker goroutine-backed processes
 # with headroom.
 PodmanArgs=--memory=256m
 PidsLimit=64
+# The heap target of Go's garbage collector. Left unset, Caddy sets it to 90%
+# of the cgroup limit on its own (automemlimit), about 230MB here: the
+# collector then treats almost the whole limit as its own and lets the heap
+# grow into the room the page cache needs, which is how the former 96m limit
+# collapsed. 160MiB keeps about 96MiB for the executable (50MB, of which
+# about 15MB were in use) and the files Caddy serves and logs. Past this
+# target the collector runs more often, costing CPU instead of stalls.
+# Caddy logs "GOMEMLIMIT is already set, skipping" at startup when it takes
+# this value.
+Environment=GOMEMLIMIT=160MiB
 
 # Volatile storage for runtime data (required because the root filesystem is read-only).
 # noexec: Caddy needs neither as an execution location.

@@ -1,0 +1,11 @@
+[Unit]
+Description=Check every five minutes that Caddy does not stall for want of memory
+
+[Timer]
+# The script reads the five-minute average, so a shorter interval would only
+# read the same stall twice.
+OnCalendar=*:0/5
+Persistent=false
+
+[Install]
+WantedBy=timers.target

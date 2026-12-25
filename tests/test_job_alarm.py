@@ -54,6 +54,7 @@ def test_the_jobs_are_found() -> None:
         "augustiner-stats-filter.container.j2",
         "augustiner-stats-geodata.container",
         "augustiner-stats-report.container",
+        "caddy-memory-check.service",
         "podman-prune.service",
     }
 
