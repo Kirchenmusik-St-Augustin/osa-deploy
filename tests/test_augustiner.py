@@ -370,6 +370,13 @@ def test_only_the_mirror_writes_and_caddy_only_reads_the_copy() -> None:
     )
 
 
+def test_caddy_has_room_for_the_page_cache_of_the_site() -> None:
+    # The page cache of the served files counts against Caddy's limit; at 96m
+    # it thrashed and stalled every domain behind it.
+    (podman_args,) = _unit_values(CADDY_QUADLET, "PodmanArgs")
+    assert podman_args == "--memory=256m"
+
+
 def test_the_timer_runs_every_five_minutes() -> None:
     assert _unit_values(PULL_TIMER, "OnCalendar") == ["*:0/5"]
 
