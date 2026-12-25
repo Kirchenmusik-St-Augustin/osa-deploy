@@ -1,8 +1,9 @@
 ---
 # Day-2 operations: keeps secrets, Quadlet definitions, the Caddyfile, and
 # timers in sync on the production host, and keeps the whole stack (Caddy +
-# Backend + Frontend + Dozzle) plus the weekly podman-prune timer and the
-# nightly podman-auto-update timer running.
+# Backend + Frontend + Dozzle) plus the weekly podman-prune timer, the
+# nightly podman-auto-update timer and the five-minute Caddy memory check
+# running.
 # Builds NO images, clones NO app repos -- the images already come
 # pre-built from ghcr.io and are pulled in automatically by the
 # podman-auto-update.timer this playbook enables (the unit ships with the
@@ -74,6 +75,7 @@
     managed_units_safe:
       - podman-auto-update.timer
       - podman-prune.timer
+      - caddy-memory-check.timer
       - caddy.service
       - osa-backend-pod.service
       - osa-frontend-pod.service
@@ -487,7 +489,7 @@
         path: "{{ remote_quadlet_base }}/augustiner-stats/augustiner-stats-filter.container"
         state: absent
 
-    - name: Copy the native systemd units (podman-prune service and timer, augustiner-pull and statistics timers, the job alarm and its drop-in for podman-auto-update; not Quadlets, separate target path)
+    - name: Copy the native systemd units (podman-prune service and timer, augustiner-pull and statistics timers, the Caddy memory check, the job alarm and its drop-in for podman-auto-update; not Quadlets, separate target path)
       tags: [always]
       ansible.builtin.copy:
         src: "{{ local_timers_path }}/"

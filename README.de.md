@@ -122,6 +122,12 @@ Services übersetzt.
   das Postfach nicht flutet. Das nächtliche Backup meldet sich auf demselben
   Weg aus dem Worker heraus. Ein Job, der gar nicht mehr startet, oder ein
   gestoppter Worker schickt nichts.
+  `caddy-memory-check.timer` schlägt auf demselben Weg Alarm, wenn Caddy aus
+  Speichermangel stockt: Alle fünf Minuten liest er die Pressure Stall
+  Information aus Caddys cgroup und scheitert, sobald Caddy in den letzten
+  fünf Minuten ein Prozent der Zeit gar nicht laufen konnte. Der Container
+  bleibt dabei gesund, weder der Healthcheck noch `podman stats` zeigen das
+  (siehe den Kommentar zum Speicherlimit in `quadlets/caddy/caddy.container`).
 
 ### 2.3 Container-Härtung
 
@@ -198,7 +204,8 @@ Der Log-Viewer liegt unter `https://<logging_domain>`, auf Production
 `https://dozzle.augustinerkirche.at` (Basic Auth, das Login steht in
 `secrets/caddy.env`). Die Units heißen
 `caddy.service`, `osa-backend-pod.service`, `osa-frontend-pod.service`,
-`logging-dozzle.service`, `podman-auto-update.timer` und `podman-prune.timer`,
+`logging-dozzle.service`, `podman-auto-update.timer`, `podman-prune.timer` und
+`caddy-memory-check.timer`,
 dazu `augustiner-pull.timer`, wo die statische Website eingeschaltet ist.
 Dessen letzte Läufe (`cloned`, `updated`, `unchanged` oder der Grund einer
 Ablehnung) zeigt `journalctl --user -u augustiner-pull -n 20`;

@@ -114,6 +114,12 @@ runs containers. Containers are described as systemd Quadlets
   six hours, so a job that keeps failing cannot flood the mailbox. The
   nightly backup mails through the same path from inside the worker. A job
   that no longer starts at all, or a stopped worker, sends nothing.
+  `caddy-memory-check.timer` raises the same alarm when Caddy stalls for want
+  of memory: every five minutes it reads the pressure stall information of
+  Caddy's cgroup and fails once Caddy could not run at all for one percent of
+  the last five minutes. The container stays healthy in that state, so
+  neither the healthcheck nor `podman stats` shows it (see the comment on the
+  memory limit in `quadlets/caddy/caddy.container`).
 
 ### 2.3 Container hardening
 
@@ -185,7 +191,8 @@ The log viewer is at `https://<logging_domain>`, on production
 `https://dozzle.augustinerkirche.at` (basic auth, the login is in
 `secrets/caddy.env`). The units are `caddy.service`,
 `osa-backend-pod.service`, `osa-frontend-pod.service`,
-`logging-dozzle.service`, `podman-auto-update.timer` and `podman-prune.timer`,
+`logging-dozzle.service`, `podman-auto-update.timer`, `podman-prune.timer` and
+`caddy-memory-check.timer`,
 plus `augustiner-pull.timer` where the static website is enabled. Its last
 runs (`cloned`, `updated`, `unchanged` or the reason for a refusal) show with
 `journalctl --user -u augustiner-pull -n 20`;

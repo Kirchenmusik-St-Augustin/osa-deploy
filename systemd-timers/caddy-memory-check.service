@@ -1,0 +1,16 @@
+[Unit]
+Description=Check that Caddy does not stall for want of memory
+# A failure mails an alarm (job-alarm@.service), at most one every six hours.
+OnFailure=job-alarm@%n.service
+
+[Service]
+Type=oneshot
+# Runs on the host as the "service" user, no container: it only reads two
+# files of Caddy's cgroup. The script is copied without the executable bit
+# like every file of this directory, hence /bin/sh. %U is the UID of this
+# user, so the path names the cgroup systemd gives caddy.service.
+#
+# Threshold 1: one percent of five minutes is three seconds in which Caddy
+# could not run at all. A healthy Caddy measures 0.00; before its limit was
+# raised from 96m, it measured 7 even outside the peaks of the day.
+ExecStart=/bin/sh %h/.config/systemd/user/caddy-memory-check.sh /sys/fs/cgroup/user.slice/user-%U.slice/user@%U.service/app.slice/caddy.service 1
